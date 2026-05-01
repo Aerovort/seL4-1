@@ -16,4 +16,26 @@
 		    &{/timer}; /* Watchdog timer */
 	};
 
+	/*
+	 * Expose GICV (GIC Virtual CPU Interface) to user space so the seL4 VMM
+	 * can map it into the guest IPA at the GICC address (0x8010000).
+	 * seL4 at EL2 uses GICD/GICC/GICH; GICV is the EL1 guest-facing interface.
+	 *
+	 * QEMU arm-virt packs all four GIC sub-ranges into one /intc@8000000 reg.
+	 * Override reg to drop GICV so the kernel does not claim that range.
+	 * The standalone gicv@8040000 node below (not in seL4,kernel-devices) causes
+	 * seL4 to add it to the device untyped list; simple_get_frame_cap() finds it.
+	 */
+	intc@8000000 {
+		/* GICD(0x8000000) GICC(0x8010000) GICH(0x8030000) - GICV dropped */
+		reg = <0x00 0x8000000 0x00 0x10000
+		       0x00 0x8010000 0x00 0x10000
+		       0x00 0x8030000 0x00 0x10000>;
+	};
+
+	gicv@8040000 {
+		compatible = "arm,gic-v2-vcpu";
+		reg = <0x00 0x8040000 0x00 0x10000>;
+	};
+
 };
