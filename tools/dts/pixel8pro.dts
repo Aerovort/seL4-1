@@ -1,0 +1,141 @@
+/*
+ * Device Tree Source — Google Pixel 8 Pro ("husky", Tensor G3 / "zuma")
+ *
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * STATUS: addresses VERIFIED against the public AOSP zuma device tree
+ *   (kernel/devices/google/zuma + google-devices/zuma): zuma.dtsi,
+ *   zuma-cpu.dtsi, zuma-rmem.dtsi. Mirror: kerneltoast/android_kernel_google_zuma
+ *   @ 16.0.0-sultan. Only items marked TODO below are unresolved from source.
+ *
+ * This is the seL4 hardware-gen input. It is deliberately minimal: only the
+ * devices seL4's elfloader + kernel touch (serial, GIC, timer, PSCI, memory).
+ */
+
+/dts-v1/;
+
+/ {
+	compatible = "google,husky\0google,zuma";
+	interrupt-parent = <0x01>;
+	#address-cells = <0x02>;
+	#size-cells = <0x02>;
+	model = "Google Pixel 8 Pro";
+
+	/* seL4 kernel/elfloader device selection resolves "serial0" via this
+	 * aliases node (it is an alias lookup, not the DTS label). */
+	aliases {
+		serial0 = &serial0;
+	};
+
+	/* ----------------------------------------------------------------
+	 * CPUs — Tensor G3: 4x Cortex-A510 + 4x Cortex-A715 + 1x Cortex-X3
+	 * MPIDR Aff1 = 0x0..0x8 (Aff0 = 0). All armv9, PSCI boot.
+	 * Source: zuma-cpu.dtsi.
+	 * ---------------------------------------------------------------- */
+	cpus {
+		#address-cells = <0x02>;
+		#size-cells = <0x00>;
+
+		/* Cortex-A510 cluster (LITTLE, capacity 453) */
+		cpu@0   { device_type = "cpu"; compatible = "arm,cortex-a510"; reg = <0x00 0x000>; enable-method = "psci"; };
+		cpu@100 { device_type = "cpu"; compatible = "arm,cortex-a510"; reg = <0x00 0x100>; enable-method = "psci"; };
+		cpu@200 { device_type = "cpu"; compatible = "arm,cortex-a510"; reg = <0x00 0x200>; enable-method = "psci"; };
+		cpu@300 { device_type = "cpu"; compatible = "arm,cortex-a510"; reg = <0x00 0x300>; enable-method = "psci"; };
+
+		/* Cortex-A715 cluster (MID, capacity 826) */
+		cpu@400 { device_type = "cpu"; compatible = "arm,cortex-a715"; reg = <0x00 0x400>; enable-method = "psci"; };
+		cpu@500 { device_type = "cpu"; compatible = "arm,cortex-a715"; reg = <0x00 0x500>; enable-method = "psci"; };
+		cpu@600 { device_type = "cpu"; compatible = "arm,cortex-a715"; reg = <0x00 0x600>; enable-method = "psci"; };
+		cpu@700 { device_type = "cpu"; compatible = "arm,cortex-a715"; reg = <0x00 0x700>; enable-method = "psci"; };
+
+		/* Cortex-X3 (BIG / prime, capacity 1024) */
+		cpu@800 { device_type = "cpu"; compatible = "arm,cortex-x3"; reg = <0x00 0x800>; enable-method = "psci"; };
+	};
+
+	/* ----------------------------------------------------------------
+	 * PSCI — SMC to EL3 (TF-A). seL4 at EL2 must forward CPU_ON SMCs.
+	 * Source: zuma-cpu.dtsi (arm,psci-1.0, method="smc").
+	 * ---------------------------------------------------------------- */
+	psci {
+		compatible = "arm,psci-1.0";
+		method = "smc";
+	};
+
+	/* ----------------------------------------------------------------
+	 * ARM Generic Timer — clock-frequency = 24576000 (24.576 MHz).
+	 * Source: zuma.dtsi (arm,armv8-timer).
+	 * ---------------------------------------------------------------- */
+	timer {
+		compatible = "arm,armv8-timer";
+		/* PPI 13=EL1-phys 14=EL1-virt 11=EL2-phys 10=EL1-sec-phys */
+		interrupts = <0x01 0x0d 0x3f08
+		              0x01 0x0e 0x3f08
+		              0x01 0x0b 0x3f08
+		              0x01 0x0a 0x3f08>;
+		clock-frequency = <0x1770000>; /* 24576000 Hz — verified */
+		always-on;
+	};
+
+	/* ----------------------------------------------------------------
+	 * GICv3 — VERIFIED: GICD 0x10400000/0x10000, GICR 0x10440000/0x200000.
+	 * Source: zuma.dtsi interrupt-controller@10400000.
+	 *
+	 * QUIRK: the real zuma DT declares #interrupt-cells = <4> (Tensor
+	 * extends the standard GICv3 3-cell binding with a 4th cell). seL4's
+	 * gic_v3 hardware-gen expects 3 cells, so this seL4-facing DTS uses the
+	 * standard 3-cell form. If you regenerate from a live DTB, strip the
+	 * 4th interrupt cell from every node.
+	 *
+	 * GICR region is 0x200000 (2 MiB). DT comment says "* 8" but there are
+	 * 9 cores — do not hardcode a frame count; gic_v3.c enumerates via
+	 * GICR_TYPER.Last across the whole window.
+	 * ---------------------------------------------------------------- */
+	interrupt-controller@10400000 {
+		compatible = "arm,gic-v3";
+		#interrupt-cells = <0x03>;
+		interrupt-controller;
+		reg = <0x00 0x10400000 0x00 0x10000     /* GICD */
+		       0x00 0x10440000 0x00 0x200000>;   /* GICR (probe frames) */
+		interrupts = <0x01 0x09 0x04>;
+		linux,phandle = <0x01>;
+		phandle = <0x01>;
+	};
+
+	/* ----------------------------------------------------------------
+	 * Physical memory — static node is the low 2 GiB only. The rest of the
+	 * 12 GiB is added above 4 GiB by the bootloader at runtime (not in DT).
+	 *
+	 * WARNING: firmware carveouts (no-map) sit INSIDE this 2 GiB — GSA/TZ,
+	 * TPU, AOC at 0x90000000..0x97000000, modem/abl higher up. seL4's
+	 * available memory must exclude them (see devices.h). Here we start the
+	 * usable window ABOVE the 0x90000000 firmware cluster to keep the kernel
+	 * clear of it. Source: zuma.dtsi memory@80000000 + zuma-rmem.dtsi.
+	 * TODO: confirm exact EL3/TZ carveout top (bootloader-owned, not in DT)
+	 *       before extending downward toward 0x80000000.
+	 * ---------------------------------------------------------------- */
+	memory@80000000 {
+		device_type = "memory";
+		/* 0x98000000..0x100000000 = 1.625 GiB clear of the fw cluster.
+		 * Expand once the TZ/EL3 top is confirmed from the bootloader map. */
+		reg = <0x00 0x98000000 0x00 0x68000000>;
+	};
+
+	/* ----------------------------------------------------------------
+	 * Samsung debug UART — VERIFIED base 0x10870000 (ttySAC0, serial_0).
+	 * Classic S3C/Exynos regs (earlycon=exynos4210,mmio32). Bootloader has
+	 * set 115200 8N1; seL4 uses as-is via exynos4210-uart.c.
+	 * Source: zuma.dtsi uart@10870000.
+	 *
+	 * interrupts: real DT uses symbolic IRQ_USI0_UART_PERIC0 whose numeric
+	 * SPI is defined in a Google dt-bindings header not present in the DTS.
+	 * TODO: resolve the numeric SPI (needed only for interrupt-driven RX,
+	 *       not for polled early console). Placeholder omitted deliberately.
+	 * ---------------------------------------------------------------- */
+	serial0: serial@10870000 {
+		compatible = "samsung,exynos4210-uart";
+		reg = <0x00 0x10870000 0x00 0x100>;
+		clocks = <0x02 0x01>;
+		clock-names = "uart";
+		status = "okay";
+	};
+};
