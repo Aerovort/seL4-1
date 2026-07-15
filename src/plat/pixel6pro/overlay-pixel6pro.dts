@@ -1,0 +1,26 @@
+/*
+ * seL4 DTS overlay for Google Pixel 6 Pro ("raven", Tensor G1 / "gs101")
+ *
+ * Applied on top of tools/dts/pixel6pro.dts. Selects which devices the
+ * elfloader and kernel claim for their own use (serial for debug, GIC +
+ * timer for the kernel).
+ *
+ * SPDX-License-Identifier: GPL-2.0-only
+ */
+
+/ {
+	chosen {
+		/* Early serial for elfloader + kernel debug output (ttySAC0). */
+		stdout-path = "serial0:115200n8";
+
+		seL4,elfloader-devices =
+		    "serial0",
+		    &{/psci},
+		    &{/timer};
+
+		seL4,kernel-devices =
+		    "serial0",
+		    &{/interrupt-controller@10400000},
+		    &{/timer};
+	};
+};

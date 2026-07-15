@@ -1,0 +1,118 @@
+/*
+ * Device Tree Source — Google Pixel 6 Pro ("raven", Tensor G1 / "gs101")
+ *
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * Addresses VERIFIED against mainline Linux arch/arm64/boot/dts/exynos/google/
+ * gs101.dtsi (+ gs101-pixel-common.dtsi) and AOSP kernel/gs (android-gs-raviole-
+ * 5.10) gs101.dtsi / gs101-cpu.dtsi. Items marked TODO/verify are bootloader-
+ * supplied (not in static DT) and must be read from the on-device FDT.
+ *
+ * seL4 hardware-gen input — only the devices seL4's elfloader + kernel touch.
+ */
+
+/dts-v1/;
+
+/ {
+	compatible = "google,raven\0google,gs101";
+	interrupt-parent = <0x01>;
+	#address-cells = <0x02>;
+	#size-cells = <0x02>;
+	model = "Google Pixel 6 Pro";
+
+	aliases {
+		serial0 = &serial0;
+	};
+
+	/* ----------------------------------------------------------------
+	 * CPUs — Tensor G1: 4x Cortex-A55 + 2x Cortex-A76 + 2x Cortex-X1
+	 * MPIDR Aff1 = 0x0..0x7 (Aff0 = 0). PSCI boot. Source: gs101-cpu.dtsi.
+	 * ---------------------------------------------------------------- */
+	cpus {
+		#address-cells = <0x02>;
+		#size-cells = <0x00>;
+
+		/* Cortex-A55 cluster (LITTLE, "ANANKE") */
+		cpu@0   { device_type = "cpu"; compatible = "arm,cortex-a55"; reg = <0x00 0x000>; enable-method = "psci"; };
+		cpu@100 { device_type = "cpu"; compatible = "arm,cortex-a55"; reg = <0x00 0x100>; enable-method = "psci"; };
+		cpu@200 { device_type = "cpu"; compatible = "arm,cortex-a55"; reg = <0x00 0x200>; enable-method = "psci"; };
+		cpu@300 { device_type = "cpu"; compatible = "arm,cortex-a55"; reg = <0x00 0x300>; enable-method = "psci"; };
+
+		/* Cortex-A76 cluster (MID, "ENYO") */
+		cpu@400 { device_type = "cpu"; compatible = "arm,cortex-a76"; reg = <0x00 0x400>; enable-method = "psci"; };
+		cpu@500 { device_type = "cpu"; compatible = "arm,cortex-a76"; reg = <0x00 0x500>; enable-method = "psci"; };
+
+		/* Cortex-X1 cluster (BIG / prime, "HERA") */
+		cpu@600 { device_type = "cpu"; compatible = "arm,cortex-x1"; reg = <0x00 0x600>; enable-method = "psci"; };
+		cpu@700 { device_type = "cpu"; compatible = "arm,cortex-x1"; reg = <0x00 0x700>; enable-method = "psci"; };
+	};
+
+	/* PSCI — SMC to EL3 (BL31/TZSW). seL4 at EL2 must forward CPU_ON SMCs. */
+	psci {
+		compatible = "arm,psci-1.0";
+		method = "smc";
+	};
+
+	/* ----------------------------------------------------------------
+	 * ARM Generic Timer — clock-frequency = 24576000 (24.576 MHz, AOSP DT).
+	 * ---------------------------------------------------------------- */
+	timer {
+		compatible = "arm,armv8-timer";
+		/* PPI 13=EL1-phys 14=EL1-virt 11=EL2-phys 10=EL1-sec-phys */
+		interrupts = <0x01 0x0d 0x3f08
+		              0x01 0x0e 0x3f08
+		              0x01 0x0b 0x3f08
+		              0x01 0x0a 0x3f08>;
+		clock-frequency = <0x1770000>; /* 24576000 Hz */
+		always-on;
+	};
+
+	/* ----------------------------------------------------------------
+	 * GICv3 — VERIFIED: GICD 0x10400000/0x10000, GICR 0x10440000/0x100000.
+	 * Single contiguous redistributor region = 8 frames x 0x20000 = 8 cores.
+	 * Source: gs101.dtsi interrupt-controller@10400000.
+	 * (If regenerating from a live DTB, check #interrupt-cells and strip any
+	 * Tensor 4th interrupt cell — seL4's gic_v3 hardware-gen expects 3.)
+	 * ---------------------------------------------------------------- */
+	interrupt-controller@10400000 {
+		compatible = "arm,gic-v3";
+		#interrupt-cells = <0x03>;
+		interrupt-controller;
+		reg = <0x00 0x10400000 0x00 0x10000     /* GICD */
+		       0x00 0x10440000 0x00 0x100000>;   /* GICR, 8 frames */
+		interrupts = <0x01 0x09 0x04>;
+		linux,phandle = <0x01>;
+		phandle = <0x01>;
+	};
+
+	/* ----------------------------------------------------------------
+	 * Physical memory. gs101 has NO static memory@ node — the bootloader
+	 * populates /memory at runtime. Firmware carveouts (GSA/LDFW/TZSW/modem)
+	 * are also bootloader-injected and NOT in public DT.
+	 *
+	 * The window below is a CONSERVATIVE PLACEHOLDER, not a verified-safe region
+	 * for gs101: it assumes the family's low firmware cluster (~0x90000000, as on
+	 * zuma) and starts above it. VERIFY against the on-device FDT / /proc/iomem
+	 * before trusting it — a wrong carveout will corrupt firmware or fault.
+	 * ---------------------------------------------------------------- */
+	memory@98000000 {
+		device_type = "memory";
+		/* 0x98000000..0x100000000 = 1.625 GiB (placeholder). */
+		reg = <0x00 0x98000000 0x00 0x68000000>;
+	};
+
+	/* ----------------------------------------------------------------
+	 * Samsung debug UART — VERIFIED base 0x10A00000 (serial_0, chosen console).
+	 * Classic S3C/Exynos regs. Bootloader has set 115200 8N1; seL4 uses as-is
+	 * via exynos4210-uart.c. Source: gs101.dtsi serial_0 (reg 0x10a00000 0xc0).
+	 * interrupts: symbolic SPI, not in DTS — needed only for interrupt-driven
+	 * RX, not polled early console; omitted deliberately.
+	 * ---------------------------------------------------------------- */
+	serial0: serial@10a00000 {
+		compatible = "samsung,exynos4210-uart";
+		reg = <0x00 0x10a00000 0x00 0x100>;
+		clocks = <0x02 0x01>;
+		clock-names = "uart";
+		status = "okay";
+	};
+};
